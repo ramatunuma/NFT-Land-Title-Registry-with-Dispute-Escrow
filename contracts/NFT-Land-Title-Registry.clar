@@ -137,3 +137,40 @@
   (match (map-get? disputes dispute-id)
     dispute (>= stacks-block-height (get timeout-at dispute))
     false))
+
+
+(define-map transfer-history
+  {title-id: uint, transfer-index: uint}
+  {
+    from-owner: principal,
+    to-owner: principal,
+    transferred-at: uint,
+    transfer-number: uint
+  })
+
+(define-map title-transfer-count uint uint)
+
+(define-constant ERR-NO-TRANSFER-HISTORY (err u108))
+
+(define-read-only (get-transfer-history (title-id uint) (transfer-index uint))
+  (map-get? transfer-history {title-id: title-id, transfer-index: transfer-index}))
+
+(define-read-only (get-total-transfers (title-id uint))
+  (default-to u0 (map-get? title-transfer-count title-id)))
+
+(define-read-only (get-latest-transfer (title-id uint))
+  (let ((transfer-count (default-to u0 (map-get? title-transfer-count title-id))))
+    (if (> transfer-count u0)
+      (map-get? transfer-history {title-id: title-id, transfer-index: (- transfer-count u1)})
+      none)))
+
+(define-read-only (get-full-title-history (title-id uint))
+  (ok {
+    total-transfers: (default-to u0 (map-get? title-transfer-count title-id)),
+    title-id: title-id
+  }))
+
+(define-read-only (verify-ownership-chain (title-id uint) (expected-owner principal))
+  (match (get-latest-transfer title-id)
+    latest-transfer (is-eq (get to-owner latest-transfer) expected-owner)
+    false))
