@@ -174,3 +174,68 @@
   (match (get-latest-transfer title-id)
     latest-transfer (is-eq (get to-owner latest-transfer) expected-owner)
     false))
+
+
+(define-map title-valuations
+  {title-id: uint, valuation-index: uint}
+  {
+    appraised-value: uint,
+    appraiser: principal,
+    recorded-at: uint,
+    notes: (string-ascii 100)
+  })
+
+(define-map title-valuation-count uint uint)
+
+(define-constant ERR-INVALID-VALUATION (err u109))
+(define-constant ERR-NOT-TITLE-OWNER (err u110))
+
+(define-public (record-valuation (title-id uint) (appraised-value uint) (notes (string-ascii 100)))
+  (let ((current-owner (unwrap! (nft-get-owner? land-title title-id) ERR-TITLE-NOT-FOUND))
+        (valuation-count (default-to u0 (map-get? title-valuation-count title-id)))
+        (current-height stacks-block-height))
+    (asserts! (is-eq tx-sender current-owner) ERR-NOT-TITLE-OWNER)
+    (asserts! (> appraised-value u0) ERR-INVALID-VALUATION)
+    (map-set title-valuations
+      {title-id: title-id, valuation-index: valuation-count}
+      {
+        appraised-value: appraised-value,
+        appraiser: tx-sender,
+        recorded-at: current-height,
+        notes: notes
+      })
+    (map-set title-valuation-count title-id (+ valuation-count u1))
+    (ok valuation-count)))
+
+(define-read-only (get-valuation (title-id uint) (valuation-index uint))
+  (map-get? title-valuations {title-id: title-id, valuation-index: valuation-index}))
+
+(define-read-only (get-total-valuations (title-id uint))
+  (default-to u0 (map-get? title-valuation-count title-id)))
+
+(define-read-only (get-latest-valuation (title-id uint))
+  (let ((valuation-count (default-to u0 (map-get? title-valuation-count title-id))))
+    (if (> valuation-count u0)
+      (map-get? title-valuations {title-id: title-id, valuation-index: (- valuation-count u1)})
+      none)))
+
+(define-read-only (get-valuation-change (title-id uint))
+  (let ((valuation-count (default-to u0 (map-get? title-valuation-count title-id))))
+    (if (>= valuation-count u2)
+      (let ((latest (unwrap-panic (map-get? title-valuations {title-id: title-id, valuation-index: (- valuation-count u1)})))
+            (previous (unwrap-panic (map-get? title-valuations {title-id: title-id, valuation-index: (- valuation-count u2)}))))
+        (ok {
+          current-value: (get appraised-value latest),
+          previous-value: (get appraised-value previous),
+          absolute-change: (if (>= (get appraised-value latest) (get appraised-value previous))
+                             (- (get appraised-value latest) (get appraised-value previous))
+                             (- (get appraised-value previous) (get appraised-value latest)))
+        }))
+      ERR-INVALID-VALUATION)))
+
+(define-read-only (get-valuation-summary (title-id uint))
+  (ok {
+    total-valuations: (default-to u0 (map-get? title-valuation-count title-id)),
+    latest-valuation: (get-latest-valuation title-id),
+    title-exists: (is-some (map-get? title-registry title-id))
+  }))
